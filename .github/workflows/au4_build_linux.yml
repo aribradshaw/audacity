@@ -276,8 +276,92 @@ jobs:
         APP_BIN=$(find "./build.install/bin/" -type f -name "audacity4portable*" -print -quit)
         QT_QPA_PLATFORM=minimal:enable_fonts "$APP_BIN" --plugin-registration-self-test
 
-    - name: Delete self-test artifact
+  testflow-linux:
+    needs: au4_build_linux
+    runs-on: ubuntu-22.04
+    # Advisory while testflow-on-CI stabilizes; remove to make it a blocking check
+    continue-on-error: true
+    steps:
+    - name: Clone repository
+      uses: actions/checkout@v6
+      with:
+        repository: ${{ inputs.app_repo || job.workflow_repository }}
+        ref: ${{ inputs.app_ref || job.workflow_sha }}
+        persist-credentials: false
+
+    - name: Setup environment
+      run: |
+        bash ${CI_DIR}/linux/setup.sh
+        sudo apt-get install -y xvfb openbox dbus-x11
+
+    - name: Install Qt
+      uses: jurplel/install-qt-action@v4
+      with:
+        version: '6.10.1'
+        host: linux
+        target: 'desktop'
+        arch: linux_gcc_64
+        modules: 'qt5compat qtnetworkauth qtshadertools qtwebsockets qtgraphs qtquick3d'
+        cache: true
+
+    - name: Download build artifact
+      uses: actions/download-artifact@v6
+      with:
+        name: selftest-build-linux-x86_64
+        path: ./build.install
+
+    - name: Run testflow test cases
+      run: |
+        source $HOME/build_tools/environment.sh
+        export LD_LIBRARY_PATH="$PWD/build.install/lib:${LD_LIBRARY_PATH}"
+        find ./build.install/bin/ -type f -exec chmod +x {} +
+        APP_BIN=$(find "$PWD/build.install/bin/" -type f -name "audacity4portable*" -print -quit)
+        SCRIPTS_DIR=$(find "$PWD/build.install" -type d -name "testflowscripts" -print -quit)
+        test -n "$SCRIPTS_DIR" || { echo "testflowscripts not found in artifact (release build?)"; exit 1; }
+
+        # A leftover instance would swallow the args and exit 0 = false PASS
+        export AU_ALLOW_MULTIPLE_PROCESSES=1
+        REPORTS_ROOT="$PWD/testflow_data"
+        mkdir -p "$REPORTS_ROOT"
+
+        passed=0; failed=0; failed_names=""
+        for tc in "$SCRIPTS_DIR"/TC*.js; do
+          name=$(basename "$tc" .js)
+          echo "::group::$name"
+          # Fresh profile per test: no settings/recent-projects/session-restore leakage
+          SANDBOX=$(mktemp -d)
+          export XDG_CONFIG_HOME="$SANDBOX/config" XDG_DATA_HOME="$SANDBOX/data" \
+                 XDG_CACHE_HOME="$SANDBOX/cache" XDG_STATE_HOME="$SANDBOX/state"
+          export MUSE_TESTFLOW_DATA_PATH="$REPORTS_ROOT/$name"
+          if timeout -k 15 300 xvfb-run -a -s "-screen 0 1600x1000x24" \
+               "$APP_BIN" --test-case "$tc" --test-case-speed Fast; then
+            passed=$((passed+1)); echo "PASS: $name"
+          else
+            rc=$?; failed=$((failed+1)); failed_names="$failed_names $name"
+            echo "FAIL(rc=$rc): $name"   # rc=124 means timeout
+          fi
+          find "$REPORTS_ROOT/$name" -name '*.txt' -exec sh -c 'echo "--- $1"; cat "$1"' _ {} \; 2>/dev/null || true
+          echo "::endgroup::"
+        done
+        echo "== testflow summary: passed=$passed failed=$failed$failed_names =="
+        test "$failed" -eq 0
+
+    - name: Upload testflow reports
       if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: testflow-reports-linux-x86_64
+        path: ./testflow_data/
+
+  delete-selftest-artifacts:
+    needs: [plugin-registration-self-test, testflow-linux]
+    if: always()
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+    - name: Delete self-test artifact
       uses: geekyeggo/delete-artifact@176a747ab7e287e3ff4787bf8a148716375ca118 # v6.0.0
       with:
         failOnError: false

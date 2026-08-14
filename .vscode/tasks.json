@@ -1,0 +1,15 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            // Fresh profile for headless testflow runs, like CI's per-test sandbox.
+            // Also guards against a crashed run leaving session-restore state behind,
+            // which would flip the next startup into Recovery mode.
+            "label": "testflow: reset headless profile",
+            "type": "shell",
+            "command": "rm -rf /tmp/au4-testflow-profile && mkdir -p /tmp/au4-testflow-profile/config /tmp/au4-testflow-profile/data /tmp/au4-testflow-profile/cache /tmp/au4-testflow-profile/state",
+            "dependsOn": ["CMake: install"],
+            "problemMatcher": []
+        }
+    ]
+}

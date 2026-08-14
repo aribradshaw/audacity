@@ -18,7 +18,16 @@
 
 #include "commandlineparser.h"
 
-#include "muse_framework_config.h"
+#ifdef MUSE_MODULE_TESTFLOW
+#include <cstdlib>
+#include <iostream>
+
+#include <QDir>
+#include <QFileInfo>
+#include <QTimer>
+
+#include "testflow/itestflow.h"
+#endif
 
 #include "log.h"
 
@@ -80,7 +89,12 @@ void GuiApp::doStartupScenario(const muse::modularity::ContextPtr& ctxId)
         return;
     }
 
-    startupScenario->setStartupType(options->startup.type);
+    std::optional<std::string> startupType;
+#ifdef MUSE_MODULE_TESTFLOW
+    if (!options->testflow.testCaseNameOrFile.isEmpty()) {
+        startupType = "testflow-headless";
+    }
+#endif
     if (options->startup.projectUrl.has_value()) {
         project::ProjectFile file;
         file.url = options->startup.projectUrl.value();
@@ -98,13 +112,15 @@ void GuiApp::doStartupScenario(const muse::modularity::ContextPtr& ctxId)
 
     startupScenario->runOnSplashScreen();
 
-    QMetaObject::invokeMethod(qApp, [this, startupScenario]() {
+    QMetaObject::invokeMethod(qApp, [this, ctxId, startupScenario, options]() {
         if (m_splashScreen) {
             m_splashScreen->close();
             delete m_splashScreen;
             m_splashScreen = nullptr;
         }
         startupScenario->runAfterSplashScreen();
+
+        runTestflowIfRequired(ctxId, options);
     }, Qt::QueuedConnection);
 }
 
@@ -120,6 +136,18 @@ void GuiApp::applyCommandLineOptions(const std::shared_ptr<muse::CmdOptions>& op
     if (options->app.revertToFactorySettings) {
         appshellConfiguration()->revertToFactorySettings();
     }
+
+#ifdef MUSE_MODULE_TESTFLOW
+    if (!options->testflow.testCaseNameOrFile.isEmpty()) {
+        // Avoid blocking dialogs.
+        // Would apply to other headless uses, such as command-line export.
+        // TODO: would injecting an `IInteractive` stub be better?
+        appshellConfiguration()->setHasCompletedFirstLaunchSetup(true);
+        appshellConfiguration()->setWelcomeDialogShowOnStartup(false);
+        qputenv("AU_SKIP_PLUGIN_VALIDATION_PROMPT", "1");
+        qputenv("AU_SKIP_SAVE_PROJECT_PROMPT", "1");
+    }
+#endif
 }
 
 void GuiApp::doSetup(const std::shared_ptr<muse::CmdOptions>& options)
@@ -189,4 +217,86 @@ void GuiApp::onSecondInstanceArgs(const QStringList& args)
                              muse::actions::ActionData::make_arg2<QStringList, bool>(
                                  files, parsed->startup.removeMediaFilesAfterImport));
     }
+}
+
+namespace {
+muse::io::path_t resolveScriptPath(const QString& nameOrFile, const muse::io::paths_t& scriptsDirs)
+{
+    if (QFileInfo::exists(nameOrFile)) {
+        return muse::io::path_t(QFileInfo(nameOrFile).absoluteFilePath());
+    }
+
+    for (const muse::io::path_t& dir : scriptsDirs) {
+        for (const QString& candidate : { nameOrFile, nameOrFile + ".js" }) {
+            muse::io::path_t path = muse::io::path_t(dir.toQString() + "/" + candidate);
+            if (QFileInfo::exists(path.toQString())) {
+                return path;
+            }
+        }
+    }
+
+    return {};
+}
+}
+
+void GuiApp::runTestflowIfRequired(const muse::modularity::ContextPtr& ctxId, const std::shared_ptr<AudacityCmdOptions>& options)
+{
+#ifdef MUSE_MODULE_TESTFLOW
+    const QString nameOrFile = options->testflow.testCaseNameOrFile;
+    if (nameOrFile.isEmpty()) {
+        return;
+    }
+
+    const muse::io::path_t scriptPath = resolveScriptPath(nameOrFile, testflowConfiguration()->scriptsDirPaths());
+
+    if (scriptPath.empty()) {
+        std::cout << "[testflow] FAILED: script not found: " << nameOrFile.toStdString() << std::endl;
+        std::_Exit(2);
+    }
+
+    std::cout << "[testflow] running script=" << QDir::cleanPath(scriptPath.toQString()).toStdString() << std::endl;
+
+    //! NOTE There is no reliable "QML fully loaded" signal
+    //! (IStartupScenario::startupCompleted is set before the startup page opens),
+    //! so give the UI time to settle before the first step fires.
+    const int settleMs = qEnvironmentVariableIsSet("AU_TESTFLOW_STARTUP_DELAY_MS")
+                         ? qEnvironmentVariableIntValue("AU_TESTFLOW_STARTUP_DELAY_MS")
+                         : 3000;
+
+    QTimer::singleShot(settleMs, qApp, [this, ctxId, options, scriptPath]() {
+        auto testflow = muse::modularity::ioc(ctxId)->resolve<muse::testflow::ITestflow>("app");
+        IF_ASSERT_FAILED(testflow) {
+            std::_Exit(2);
+        }
+
+        if (!options->testflow.testCaseSpeed.isEmpty()) {
+            testflow->setSpeedMode(muse::testflow::speedModeFromString(options->testflow.testCaseSpeed));
+        }
+
+        muse::testflow::ITestflow::Options opt;
+        opt.context = muse::io::path_t(options->testflow.testCaseContextNameOrFile);
+        opt.contextVal = options->testflow.testCaseContextValue.toStdString();
+        opt.func = options->testflow.testCaseFunc.toStdString();
+        opt.funcArgs = options->testflow.testCaseFuncArgs.toStdString();
+
+        testflow->execScript(scriptPath, opt);
+
+        const muse::testflow::ITestflow::Status status = testflow->status();
+        const bool ok = status == muse::testflow::ITestflow::Status::Finished;
+
+        std::cout << "[testflow] " << (ok ? "PASSED" : "FAILED")
+                  << " status=" << muse::testflow::ITestflow::statusToString(status).toStdString()
+                  << " script=" << scriptPath.toStdString()
+                  << " reports=" << testflowConfiguration()->reportsPath().toStdString() << std::endl;
+
+        //! NOTE Skip the regular teardown: actions queued by the last steps would be
+        //! delivered mid-teardown, where late-rejected Interactive::openSync promises
+        //! write to dead stack frames and crash (framework issue). The verdict is
+        //! already reported and the report file flushed, so end the process here.
+        std::_Exit(ok ? 0 : 1);
+    });
+#else
+    UNUSED(ctxId);
+    UNUSED(options);
+#endif
 }
