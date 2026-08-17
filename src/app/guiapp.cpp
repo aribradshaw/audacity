@@ -89,12 +89,14 @@ void GuiApp::doStartupScenario(const muse::modularity::ContextPtr& ctxId)
         return;
     }
 
-    std::optional<std::string> startupType;
+    std::optional<std::string> startupType = options->startup.type;
 #ifdef MUSE_MODULE_TESTFLOW
     if (!options->testflow.testCaseNameOrFile.isEmpty()) {
         startupType = "testflow-headless";
     }
 #endif
+    startupScenario->setStartupType(startupType);
+
     if (options->startup.projectUrl.has_value()) {
         project::ProjectFile file;
         file.url = options->startup.projectUrl.value();
