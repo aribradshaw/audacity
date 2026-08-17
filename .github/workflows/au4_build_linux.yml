@@ -276,9 +276,38 @@ jobs:
         APP_BIN=$(find "./build.install/bin/" -type f -name "audacity4portable*" -print -quit)
         QT_QPA_PLATFORM=minimal:enable_fonts "$APP_BIN" --plugin-registration-self-test
 
-  testflow-linux:
-    needs: au4_build_linux
+  testflow-discover:
+    # Lists the test scripts so that testflow-linux can fan out one job per
+    # script. Reads the repo (same commit the AppImage is built from) instead
+    # of the artifact, so it runs in parallel with the build.
     runs-on: ubuntu-22.04
+    outputs:
+      scripts: ${{ steps.list.outputs.scripts }}
+    steps:
+    - name: Clone repository
+      uses: actions/checkout@v6
+      with:
+        repository: ${{ inputs.app_repo || job.workflow_repository }}
+        ref: ${{ inputs.app_ref || job.workflow_sha }}
+        persist-credentials: false
+        sparse-checkout: share/testflowscripts
+
+    - name: List test scripts
+      id: list
+      run: |
+        # Every top-level .js is a test case (helpers live in steps/), so new
+        # scripts fan out automatically rather than being silently skipped
+        scripts=$(cd share/testflowscripts && ls -1 -- *.js | jq --raw-input --slurp --compact-output 'split("\n") | map(select(length > 0))')
+        echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
+        echo "Discovered: $scripts"
+
+  testflow-linux:
+    needs: [au4_build_linux, testflow-discover]
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false # let sibling test cases finish even if one fails
+      matrix:
+        script: ${{ fromJSON(needs.testflow-discover.outputs.scripts) }}
     steps:
     # No checkout: everything this job runs comes from the AppImage artifact.
 
@@ -306,7 +335,9 @@ jobs:
         merge-multiple: true
         path: ./build.artifacts
 
-    - name: Run testflow test cases
+    - name: Run testflow test case
+      env:
+        SCRIPT: ${{ matrix.script }}
       run: |
         APPIMAGE=$(find ./build.artifacts -type f -name '*.AppImage' -print -quit)
         test -n "$APPIMAGE" || { echo "AppImage not found in artifact"; exit 1; }
@@ -318,41 +349,30 @@ jobs:
         SCRIPTS_DIR=$(find "$PWD/squashfs-root" -type d -name "testflowscripts" -print -quit)
         test -n "$SCRIPTS_DIR" || { echo "testflowscripts not found in AppImage (release build?)"; exit 1; }
 
+        tc="$SCRIPTS_DIR/$SCRIPT"
+        test -f "$tc" || { echo "script not in AppImage: $SCRIPT"; exit 1; }
+
         # A leftover instance would swallow the args and exit 0 = false PASS
         export AU_ALLOW_MULTIPLE_PROCESSES=1
-        REPORTS_ROOT="$PWD/testflow_data"
-        mkdir -p "$REPORTS_ROOT"
+        export MUSE_TESTFLOW_DATA_PATH="$PWD/testflow_data"
+        # Fresh profile: no settings/recent-projects/session-restore leakage
+        SANDBOX=$(mktemp -d)
+        export XDG_CONFIG_HOME="$SANDBOX/config" XDG_DATA_HOME="$SANDBOX/data" \
+               XDG_CACHE_HOME="$SANDBOX/cache" XDG_STATE_HOME="$SANDBOX/state"
 
-        passed=0; failed=0; failed_names=""
-        # Every top-level .js is treated as a test case (helpers live in steps/),
-        # so a misnamed script is executed and reported rather than silently skipped
-        for tc in "$SCRIPTS_DIR"/*.js; do
-          name=$(basename "$tc" .js)
-          echo "::group::$name"
-          # Fresh profile per test: no settings/recent-projects/session-restore leakage
-          SANDBOX=$(mktemp -d)
-          export XDG_CONFIG_HOME="$SANDBOX/config" XDG_DATA_HOME="$SANDBOX/data" \
-                 XDG_CACHE_HOME="$SANDBOX/cache" XDG_STATE_HOME="$SANDBOX/state"
-          export MUSE_TESTFLOW_DATA_PATH="$REPORTS_ROOT/$name"
-          # Let run 5mn, then kill it after 15s if it doesn't exit on its own
-          if timeout -k 15 300 xvfb-run -a -s "-screen 0 1600x1000x24" \
-               "$APP_BIN" --test-case "$tc" --test-case-speed Fast; then
-            passed=$((passed+1)); echo "PASS: $name"
-          else
-            rc=$?; failed=$((failed+1)); failed_names="$failed_names $name"
-            echo "FAIL(rc=$rc): $name"   # rc=124 means timeout
-          fi
-          find "$REPORTS_ROOT/$name" -name '*.txt' -exec sh -c 'echo "--- $1"; cat "$1"' _ {} \; 2>/dev/null || true
-          echo "::endgroup::"
-        done
-        echo "== testflow summary: passed=$passed failed=$failed$failed_names =="
-        test "$failed" -eq 0
+        # Let run 5mn, then kill it after 15s if it doesn't exit on its own
+        rc=0
+        timeout -k 15 300 xvfb-run -a -s "-screen 0 1600x1000x24" \
+          "$APP_BIN" --test-case "$tc" --test-case-speed Fast || rc=$?
+        find "$PWD/testflow_data" -name '*.txt' -exec sh -c 'echo "--- $1"; cat "$1"' _ {} \; 2>/dev/null || true
+        test "$rc" -eq 124 && echo "timed out"
+        exit $rc
 
-    - name: Upload testflow reports
+    - name: Upload testflow report
       if: always()
       uses: actions/upload-artifact@v7
       with:
-        name: testflow-reports-linux-x86_64
+        name: testflow-report-${{ matrix.script }}
         path: ./testflow_data/
 
   delete-selftest-artifacts:
