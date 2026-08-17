@@ -62,7 +62,6 @@
                 // "https://wasted.audio/software/wstd_flangr"
                 // "--gtest_filter=*.tracksInRange*"
             ],
-            "initCommands": ["settings set target.load-cwd-lldbinit true"],
             // If you need to debug a plugin, you can do something like this.
             "postRunCommands": [
                 // "target symbols add /usr/lib/lv2/meters.lv2/meters.so",
@@ -88,7 +87,6 @@
                 "--test-case-speed",
                 "Fast" // Default | Fast | Normal | Slow
             ],
-            "initCommands": ["settings set target.load-cwd-lldbinit true"],
             "env": {
                 "LD_LIBRARY_PATH": "${command:cmake.launchTargetDirectory}/lib",
                 // Don't hand off to an already-running instance (would exit 0 without running the test)
@@ -110,7 +108,6 @@
                 "--test-case-speed",
                 "Fast" // Default | Fast | Normal | Slow
             ],
-            "initCommands": ["settings set target.load-cwd-lldbinit true"],
             "env": {
                 "LD_LIBRARY_PATH": "${command:cmake.launchTargetDirectory}/lib",
                 "AU_ALLOW_MULTIPLE_PROCESSES": "1",
@@ -119,10 +116,10 @@
                 "AU_QT_QPA_PLATFORM": "offscreen",
                 "QT_QPA_PLATFORM": "offscreen",
                 // Fresh profile per run, like CI
-                "XDG_CONFIG_HOME": "/tmp/au4-testflow-profile/config",
-                "XDG_DATA_HOME": "/tmp/au4-testflow-profile/data",
-                "XDG_CACHE_HOME": "/tmp/au4-testflow-profile/cache",
-                "XDG_STATE_HOME": "/tmp/au4-testflow-profile/state",
+                "XDG_CONFIG_HOME": "${config:au4.testflowProfileDir}/config",
+                "XDG_DATA_HOME": "${config:au4.testflowProfileDir}/data",
+                "XDG_CACHE_HOME": "${config:au4.testflowProfileDir}/cache",
+                "XDG_STATE_HOME": "${config:au4.testflowProfileDir}/state",
                 // Keep reports outside the wiped profile
                 "MUSE_TESTFLOW_DATA_PATH": "${workspaceFolder}/build/testflow_data"
             }
@@ -165,7 +162,7 @@
                 "TC1.6_Effects_Shortcut_Disabled.js",
                 "TC2.1_CutDeleteActions.js"
             ],
-            "default": "TC2.1_CutDeleteActions.js"
+            "default": "TC1.1_BasicTest.js"
         }
     ]
 }

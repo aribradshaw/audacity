@@ -7,7 +7,7 @@
             // which would flip the next startup into Recovery mode.
             "label": "testflow: reset headless profile",
             "type": "shell",
-            "command": "rm -rf /tmp/au4-testflow-profile && mkdir -p /tmp/au4-testflow-profile/config /tmp/au4-testflow-profile/data /tmp/au4-testflow-profile/cache /tmp/au4-testflow-profile/state",
+            "command": "rm -rf '${config:au4.testflowProfileDir}' && mkdir -p '${config:au4.testflowProfileDir}'/{config,data,cache,state}",
             "dependsOn": ["CMake: install"],
             "problemMatcher": []
         }
