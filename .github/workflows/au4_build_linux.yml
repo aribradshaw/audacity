@@ -368,13 +368,6 @@ jobs:
         test "$rc" -eq 124 && echo "timed out"
         exit $rc
 
-    - name: Upload testflow report
-      if: always()
-      uses: actions/upload-artifact@v7
-      with:
-        name: testflow-report-${{ matrix.script }}
-        path: ./testflow_data/
-
   delete-selftest-artifacts:
     # testflow-linux consumes the packaged artifact, not the selftest one,
     # so only the self-test job needs to be waited for
