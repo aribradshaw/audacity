@@ -283,14 +283,18 @@ jobs:
     # No checkout: everything this job runs comes from the AppImage artifact.
 
     - name: Setup environment
-      # The AppImage bundles Qt and its xcb platform plugin, so no Qt install
-      # and no xcb client libraries are needed. Only a virtual display plus
-      # the libraries AppImages take from the host by convention (GL, audio).
+      # The AppImage bundles Qt and most libraries; this installs a virtual
+      # display plus exactly the libraries the AppImage excludelist leaves to
+      # the host: the full GLVND family (the app links libOpenGL/libGLX
+      # directly), X client libs, fontconfig/freetype, and audio client libs
+      # (pulse/jack are dlopened, so not bundled either).
       run: |
         sudo apt-get update
         sudo apt-get install -y --no-install-recommends \
           xvfb openbox dbus-x11 \
-          libgl1 libegl1 \
+          libgl1 libglx0 libopengl0 libegl1 \
+          libx11-6 libx11-xcb1 libxcb1 \
+          libfontconfig1 libfreetype6 libexpat1 \
           libasound2 libpulse0 libjack-jackd2-0
 
     - name: Download AppImage artifact
