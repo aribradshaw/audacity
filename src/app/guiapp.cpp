@@ -279,15 +279,30 @@ void GuiApp::runTestflowIfRequired(const muse::modularity::ContextPtr& ctxId, co
         opt.func = options->testflow.testCaseFunc.toStdString();
         opt.funcArgs = options->testflow.testCaseFuncArgs.toStdString();
 
+        //! NOTE A script that fails to load (syntax error, no main()) or never
+        //! runs a test case still ends with status Finished, because execScript
+        //! swallows the engine error. Zero executed steps must not pass.
+        auto startedSteps = std::make_shared<int>(0);
+        testflow->stepStatusChanged().onReceive(this, [startedSteps](const muse::testflow::StepInfo& step, const muse::Ret&) {
+            if (step.status == muse::testflow::StepStatus::Started) {
+                ++(*startedSteps);
+            }
+        });
+
         testflow->execScript(scriptPath, opt);
 
         const muse::testflow::ITestflow::Status status = testflow->status();
-        const bool ok = status == muse::testflow::ITestflow::Status::Finished;
+        const bool ok = status == muse::testflow::ITestflow::Status::Finished && *startedSteps > 0;
 
         std::cout << "[testflow] " << (ok ? "PASSED" : "FAILED")
                   << " status=" << muse::testflow::ITestflow::statusToString(status).toStdString()
+                  << " steps=" << *startedSteps
                   << " script=" << scriptPath.toStdString()
                   << " reports=" << testflowConfiguration()->reportsPath().toStdString() << std::endl;
+        if (*startedSteps == 0) {
+            std::cout << "[testflow] no steps were executed"
+                      << " - does the script define main() and run a test case?" << std::endl;
+        }
 
         //! NOTE Skip the regular teardown: actions queued by the last steps would be
         //! delivered mid-teardown, where late-rejected Interactive::openSync promises

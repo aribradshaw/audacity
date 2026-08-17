@@ -324,7 +324,9 @@ jobs:
         mkdir -p "$REPORTS_ROOT"
 
         passed=0; failed=0; failed_names=""
-        for tc in "$SCRIPTS_DIR"/TC*.js; do
+        # Every top-level .js is treated as a test case (helpers live in steps/),
+        # so a misnamed script is executed and reported rather than silently skipped
+        for tc in "$SCRIPTS_DIR"/*.js; do
           name=$(basename "$tc" .js)
           echo "::group::$name"
           # Fresh profile per test: no settings/recent-projects/session-restore leakage
